@@ -1,11 +1,11 @@
 import pkg from "axios";
+import { getDashscopeApiKey } from "./env.js";
 import { getUserAgent } from "./randomUserAgent.js";
 
 const { create } = pkg;
 
 const API_BASE_URL = "https://www.cdsjxjy.cn/prod";
-const HUNYUAN_API_URL = "https://api.hunyuan.cloud.tencent.com/v1/chat/completions";
-const HUNYUAN_API_KEY = "sk-S1vOklie4GCzcjbcNkNnZtKEsAokoR0DokmTlnpf6tHCE5MD";
+const DASHSCOPE_API_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
 
 function createHttpClient({ token, signal } = {}) {
     const axios = create();
@@ -30,7 +30,7 @@ export function createContinueEducationClient({ token, signal } = {}) {
         async generateCourseComment(name) {
             try {
                 const res = await axios.post(
-                    HUNYUAN_API_URL,
+                    DASHSCOPE_API_URL,
                     {
                         messages: [
                             {
@@ -49,17 +49,18 @@ export function createContinueEducationClient({ token, signal } = {}) {
                                 content: `课程名称:${name}`,
                             },
                         ],
-                        model: "hunyuan-lite",
+                        model: "qwen-plus",
                     },
                     {
                         headers: {
-                            Authorization: `Bearer ${HUNYUAN_API_KEY}`,
+                            Authorization: `Bearer ${getDashscopeApiKey()}`,
                             "content-type": "application/json; charset=utf-8",
                         },
                     }
                 );
                 return res.data.choices[0].message.content;
             } catch (error) {
+                console.log("课程评价模型接口出错", { code: error.code, status: error.response?.status });
                 return "好";
             }
         },

@@ -1,12 +1,44 @@
 # guake
 挂课脚本
 
+## 大模型密钥配置
+
+本地使用 Node.js 20.12+（建议与 Docker 一样使用 Node.js 22），将根目录的 `.env.example` 复制为 `.env`，填写新密钥：
+
+```dotenv
+DASHSCOPE_API_KEY=你的阿里云百炼APIKey
+```
+
+`utils/write.js` 和 `utils/continueEducationClient.js` 统一读取此变量。修改后重启服务。未配置时不会请求大模型接口；日志中的 `MISSING_DASHSCOPE_API_KEY` 表示缺少配置。
+
+程序通过 [Node.js 的 loadEnvFile](https://nodejs.org/docs/latest-v20.x/api/process.html#processloadenvfilepath) 加载根目录的 `.env`，服务器已设置的环境变量优先。`.env` 已被 Git 和 Docker 构建忽略，只提交留空的 `.env.example`。
+
+Docker 部署时在服务器创建 `/etc/guake/.env` 并填写密钥，通过下方的 `--env-file` 参数在运行时注入，不将密钥写入镜像。更新服务器的 `.env` 后需重新创建容器，使新配置生效。
+
+## 自动截图
+
+后台 `/java` 的每位老师操作栏中点击“截图”，会在无头 Chromium 中打开该老师“登录”按钮对应的地址，等待登录完成、个人中心数据和图片加载后，下载固定 1920 × 600 像素的 PNG，截取页面顶部一屏。文件名包含老师姓名和时间。截图在内存中生成，不保存到服务器目录。
+
+本地首次使用：
+
+```bash
+npm install
+npm start
+```
+
+Puppeteer 安装时会下载浏览器；如果之前跳过了下载，可运行 `npx puppeteer browsers install chrome`。也可以通过 `PUPPETEER_EXECUTABLE_PATH` 指定已安装的 Chrome/Chromium 可执行文件路径。详见 [Puppeteer 安装说明](https://pptr.dev/guides/installation)。
+
+Dockerfile 已包含 Chromium、中文字体和进程回收工具，更新代码后需重新构建镜像。容器以 root 运行，因此仅容器中设置 `PUPPETEER_NO_SANDBOX=true`；本地默认保留浏览器沙箱。
+
+接口：`GET /screenshot?username=老师账号`。后端从数据库读取 token；登录失效时需要重新扫码，接口返回错误提示而不会下载登录页。最多同时生成两张截图，同一老师不能重复提交。若前面有反向代理，建议将该接口的读取超时设为至少 150 秒。
+
 # docker运行
 ```bash
 docker run --name=guake \
   -d \
   -p 8081:8081 \
   --restart=always \
+  --env-file /etc/guake/.env \
   -v /etc/guake/data:/app/data \
   ghcr.io/lilu0826/guake:latest
 ```

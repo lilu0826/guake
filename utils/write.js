@@ -1,4 +1,5 @@
 import pkg from "axios";
+import { getDashscopeApiKey } from "./env.js";
 import { getUserAgent } from "./randomUserAgent.js";
 import { enqueue } from "./queueTask.js";
 import { updateCredit } from "./updateCredit.js";
@@ -60,7 +61,7 @@ async function writeBookComment() {
     ];
     try {
         const res = await axios.post(
-            "https://api.hunyuan.cloud.tencent.com/v1/chat/completions",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
             {
                 messages: [
                     {
@@ -78,18 +79,19 @@ async function writeBookComment() {
                             - 不能有其他任何内容，请勿输出其他内容`,
                     },
                 ],
-                model: "hunyuan-lite",
+                model: "qwen-plus",
             },
             {
                 headers: {
                     Authorization:
-                        "Bearer sk-S1vOklie4GCzcjbcNkNnZtKEsAokoR0DokmTlnpf6tHCE5MD",
+                        `Bearer ${getDashscopeApiKey()}`,
                     "content-type": "application/json; charset=utf-8",
                 },
             }
         );
         return res.data.choices[0].message.content;
     } catch (error) {
+        console.log("模型接口出错", { code: error.code, status: error.response?.status });
         return "好";
     }
 }
@@ -97,7 +99,7 @@ async function writeBookComment() {
 async function writeWeeklyReport() {
     try {
         const res = await axios.post(
-            "https://api.hunyuan.cloud.tencent.com/v1/chat/completions",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
             {
                 messages: [
                     {
@@ -122,18 +124,19 @@ async function writeWeeklyReport() {
                             - 不能有其他任何内容，请勿输出其他内容`,
                     },
                 ],
-                model: "hunyuan-lite",
+                model: "qwen-plus",
             },
             {
                 headers: {
                     Authorization:
-                        "Bearer sk-S1vOklie4GCzcjbcNkNnZtKEsAokoR0DokmTlnpf6tHCE5MD",
+                        `Bearer ${getDashscopeApiKey()}`,
                     "content-type": "application/json; charset=utf-8",
                 },
             }
         );
         return res.data.choices[0].message.content;
     } catch (error) {
+        console.log("模型接口出错", { code: error.code, status: error.response?.status });
         return "好";
     }
 }
@@ -184,3 +187,9 @@ export async function write(token, username) {
     //更新单个
     await updateCredit({ token, username });
 }
+
+
+// let bookContent = await enqueue(() => writeBookComment());
+// let weeklyContent = await enqueue(() => writeWeeklyReport());
+
+// console.log('bookContent',bookContent)

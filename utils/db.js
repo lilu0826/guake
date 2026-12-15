@@ -7,6 +7,13 @@ const db = new NeDB({
     filename: path.join(__dirname, "../data/user.db"),
     autoload: true,
 });
+// 获取指定老师
+export function getUserData(username) {
+    return new Promise((resolve, reject) => {
+        db.findOne({ username }, (err, doc) => err ? reject(err) : resolve(doc));
+    });
+}
+
 // 获取所有数据
 export function getAllData() {
     return new Promise((resolve, reject) => {

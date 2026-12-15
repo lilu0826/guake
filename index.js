@@ -1,7 +1,8 @@
 import { createLoginToUrl, loginByOpenid } from "./utils/login.js";
 import express from "express";
 import compression from "compression";
-import { getAllData,deleteUserData } from "./utils/db.js";
+import { getAllData,deleteUserData, getUserData } from "./utils/db.js";
+import { createScreenshotHandler } from "./utils/screenshot.js";
 import { WebSocketServer } from "ws";
 import http from "http";
 import { getQr } from "./utils/qr.js";
@@ -81,6 +82,8 @@ app.get("/write", async function (req, res) {
     await write(req.query.token,req.query.username)
     res.send("ok")
 })
+
+app.get("/screenshot", createScreenshotHandler({ getUser: getUserData }));
 
 //直接重定向登录，由后端跟踪登录状态
 app.get("/login", async function (req, res) {
