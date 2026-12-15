@@ -76,7 +76,7 @@ export async function captureUserScreenshot(user, { launch = puppeteer.launch.bi
     if (activeUsers.has(user.username)) {
         throw new ScreenshotError("该老师正在截图，请稍候再试。", 429);
     }
-    if (activeUsers.size >= 2) {
+    if (activeUsers.size >= 10) {
         throw new ScreenshotError("截图任务较多，请稍候再试。", 429);
     }
 

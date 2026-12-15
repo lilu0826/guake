@@ -47,7 +47,7 @@ fc-match 'Noto Sans CJK SC'
 
 最后一条输出的字体家族应为 `Noto Sans CJK SC`。安装后重启项目，再生成截图。截图浏览器和页面语言设为 `zh-CN`，正文优先使用 `Noto Sans CJK SC`，避免通用 CJK 回退选择日文字形；保留图标的专用字体。Debian 的 [fonts-noto-cjk 包](https://packages.debian.org/bookworm/fonts-noto-cjk) 同时包含 SC、JP 等地区版本，仅安装字体而不明确指定地区仍可能出现字形差异。
 
-接口：`GET /screenshot?username=老师账号`，返回 `application/zip`。后端从数据库读取 token；登录失效时需要重新扫码，接口返回错误提示而不会下载登录页。最多同时执行两位老师的截图任务，同一老师不能重复提交。若前面有反向代理，建议将该接口的读取超时设为至少 240 秒。
+接口：`GET /screenshot?username=老师账号`，返回 `application/zip`。后端从数据库读取 token；登录失效时需要重新扫码，接口返回错误提示而不会下载登录页。每个 Node.js 进程最多同时执行 10 位老师的截图任务，每位老师依次截取三个页面；同一老师不能重复提交，超过上限会提示稍后重试。若前面有反向代理，建议将该接口的读取超时设为至少 240 秒。
 
 # docker运行
 ```bash

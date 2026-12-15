@@ -152,17 +152,18 @@ test("missing credentials never launch a browser", async () => {
     }), (error) => error.status === 401);
 });
 
-test("limits concurrent captures and releases slots when launch fails", async () => {
+test("allows 10 concurrent teachers, rejects duplicates and the 11th, and releases failed slots", async () => {
     const releases = [];
     const launch = () => new Promise((resolve, reject) => releases.push(() => reject(new Error("launch failed"))));
-    const first = captureUserScreenshot(user, { launch });
-    const second = captureUserScreenshot({ ...user, username: "second" }, { launch });
-    await assert.rejects(captureUserScreenshot(user, { launch }), (error) => error.status === 429);
-    await assert.rejects(captureUserScreenshot({ ...user, username: "third" }, { launch }), (error) => error.status === 429);
-    const results = Promise.allSettled([first, second]);
+    const captures = Array.from({ length: 10 }, (_, index) =>
+        captureUserScreenshot({ ...user, username: `teacher-${index}` }, { launch }));
+    const results = Promise.allSettled(captures);
+    assert.equal(releases.length, 10);
+    await assert.rejects(captureUserScreenshot({ ...user, username: "teacher-0" }, { launch }), (error) => error.status === 429);
+    await assert.rejects(captureUserScreenshot({ ...user, username: "teacher-10" }, { launch }), (error) => error.status === 429);
     releases.forEach((release) => release());
     for (const result of await results) assert.equal(result.reason.status, 503);
-    await assert.rejects(captureUserScreenshot(user, { launch: async () => { throw new Error("failed"); } }),
+    await assert.rejects(captureUserScreenshot({ ...user, username: "teacher-0" }, { launch: async () => { throw new Error("failed"); } }),
         (error) => error.status === 503);
 });
 
