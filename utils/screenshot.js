@@ -85,7 +85,7 @@ export async function captureUserScreenshot(user, { launch = puppeteer.launch.bi
     let timer;
     let timedOut = false;
     try {
-        const args = ["--disable-dev-shm-usage"];
+        const args = ["--disable-dev-shm-usage", "--lang=zh-CN"];
         if (process.env.PUPPETEER_NO_SANDBOX === "true") {
             args.push("--no-sandbox", "--disable-setuid-sandbox");
         }
@@ -157,6 +157,16 @@ export async function captureUserScreenshot(user, { launch = puppeteer.launch.bi
             if (navigation && !navigation.ok()) {
                 throw new ScreenshotError(`${name.slice(3)}页面暂时无法打开，请稍后重试。`, 502);
             }
+            await page.evaluate(() => {
+                // Linux 的通用 CJK 回退可能选中日文字形，明确使用简体中文字体。
+                document.documentElement.lang = "zh-CN";
+                document.body.style.setProperty(
+                    "font-family",
+                    '"Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC", "WenQuanYi Micro Hei", sans-serif',
+                    "important"
+                );
+                // 仅设置正文继承字体，保留 element-icons 等图标的专用字体。
+            });
             await waitForScreenshotPage(page, route, title);
             await page.evaluate(() => window.scrollTo(0, 0));
             files[`${screenshotUserName(user)}-${name}.png`] =

@@ -36,6 +36,17 @@ Puppeteer 安装时会下载浏览器；如果之前跳过了下载，可运行 
 
 Dockerfile 已包含 Chromium、中文字体和进程回收工具，更新代码后需重新构建镜像。容器以 root 运行，因此仅容器中设置 `PUPPETEER_NO_SANDBOX=true`；本地默认保留浏览器沙箱。
 
+Debian 直接通过 Node.js / PM2 运行时，需要安装简体中文字体（root 用户可去掉 `sudo`）：
+
+```bash
+sudo apt update
+sudo apt install -y fonts-noto-cjk fontconfig
+fc-cache -f
+fc-match 'Noto Sans CJK SC'
+```
+
+最后一条输出的字体家族应为 `Noto Sans CJK SC`。安装后重启项目，再生成截图。截图浏览器和页面语言设为 `zh-CN`，正文优先使用 `Noto Sans CJK SC`，避免通用 CJK 回退选择日文字形；保留图标的专用字体。Debian 的 [fonts-noto-cjk 包](https://packages.debian.org/bookworm/fonts-noto-cjk) 同时包含 SC、JP 等地区版本，仅安装字体而不明确指定地区仍可能出现字形差异。
+
 接口：`GET /screenshot?username=老师账号`，返回 `application/zip`。后端从数据库读取 token；登录失效时需要重新扫码，接口返回错误提示而不会下载登录页。最多同时执行两位老师的截图任务，同一老师不能重复提交。若前面有反向代理，建议将该接口的读取超时设为至少 240 秒。
 
 # docker运行

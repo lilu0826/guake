@@ -21,6 +21,14 @@ async function fixtureLaunch(authCode = 200, failRoute = "") {
         const screenshot = page.screenshot.bind(page);
         page.screenshot = async (...args) => {
             browser.fixtureStats.capturedRoutes.push(new URL(page.url()).hash);
+            const typography = await page.evaluate(() => ({
+                lang: document.documentElement.lang,
+                bodyFont: getComputedStyle(document.body).fontFamily,
+                iconFont: getComputedStyle(document.querySelector(".el-icon-test")).fontFamily,
+            }));
+            assert.equal(typography.lang, "zh-CN");
+            assert.ok(typography.bodyFont.startsWith('"Noto Sans CJK SC"'));
+            assert.equal(typography.iconFont, "element-icons");
             return screenshot(...args);
         };
         await page.setRequestInterception(true);
@@ -40,7 +48,10 @@ async function fixtureLaunch(authCode = 200, failRoute = "") {
             } else if (request.isNavigationRequest()) {
                 void request.respond({
                     contentType: "text/html; charset=utf-8",
-                    body: `<!doctype html><style>body{margin:0}</style>
+                    body: `<!doctype html><html lang="ja"><style>
+                        body{margin:0;font-family:"Noto Sans CJK JP"}
+                        .el-icon-test{font-family:element-icons!important}
+                        </style>
                         <div id="app"><div class="app-loader-page">加载中</div></div>
                         <script>
                             const failRoute = ${JSON.stringify(failRoute)};
@@ -64,7 +75,8 @@ async function fixtureLaunch(authCode = 200, failRoute = "") {
                                     const [title, color] = routes[route] || ['个人中心', 'white'];
                                     document.querySelector('#app').innerHTML =
                                         '<main style="height:2200px;background:' + color + '">' +
-                                        '<nav class="el-breadcrumb"><span class="el-breadcrumb__item">' + title + '</span></nav></main>' +
+                                        '<nav class="el-breadcrumb"><span class="el-breadcrumb__item">' + title + '</span></nav>' +
+                                        '<i class="el-icon-test">图标</i></main>' +
                                         '<div class="el-message" style="position:fixed;inset:0;background:red">临时提示</div>';
                                     setTimeout(() => {
                                         if (route === location.hash) document.querySelector('.el-message')?.remove();
@@ -90,7 +102,10 @@ async function fixtureLaunch(authCode = 200, failRoute = "") {
 test("logs in once and downloads three distinct loaded 1920 x 360 screenshots in a ZIP", async () => {
     let browser;
     const archive = await captureUserScreenshot(user, {
-        launch: async () => (browser = await fixtureLaunch()),
+        launch: async (options) => {
+            assert.ok(options.args.includes("--lang=zh-CN"));
+            return (browser = await fixtureLaunch());
+        },
     });
     assert.equal(browser.connected, false);
     assert.equal(browser.fixtureStats.loginRequests, 1);
