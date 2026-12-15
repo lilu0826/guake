@@ -1,8 +1,14 @@
 import puppeteer from "puppeteer";
+import { zipSync } from "fflate";
 
 const SITE_ORIGIN = "https://www.cdsjxjy.cn";
 const API_ORIGINS = new Set([SITE_ORIGIN, "https://api.cdsjxjy.cn"]);
-const CAPTURE_TIMEOUT = 90_000;
+const CAPTURE_TIMEOUT = 180_000;
+const SCREENSHOT_PAGES = [
+    { route: "/onlineLearn/myLearn", title: "我的学习", name: "01-网上学习" },
+    { route: "/onlineLearn/comment", title: "读书评价", name: "02-读书笔记" },
+    { route: "/onlineLearn/weeklyReport", title: "反思周记", name: "03-反思周记" },
+];
 const activeUsers = new Set();
 
 export class ScreenshotError extends Error {
@@ -13,12 +19,53 @@ export class ScreenshotError extends Error {
     }
 }
 
-export function screenshotFilename(user) {
-    const name = String(user.realName || user.username || "老师")
+function screenshotUserName(user) {
+    return String(user.realName || user.username || "老师")
         .replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, "_")
         .slice(0, 60);
+}
+
+export function screenshotFilename(user) {
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    return `${name}-学习截图-${timestamp}.png`;
+    return `${screenshotUserName(user)}-学习截图-${timestamp}.zip`;
+}
+
+function assertScreenshotRoute(page, route) {
+    const currentRoute = new URL(page.url()).hash.split("?")[0];
+    if (/login/i.test(currentRoute)) {
+        throw new ScreenshotError("登录已失效，请重新扫码登录后再截图。", 401);
+    }
+    if (currentRoute !== `#${route}`) {
+        throw new ScreenshotError("未能打开指定的学习页面，请稍后重试。", 502);
+    }
+}
+
+async function waitForScreenshotPage(page, route, title) {
+    // hash 会先变化，页面组件可能还没切换；用当前页的面包屑确认组件已渲染。
+    await page.waitForFunction(({ expectedRoute, expectedTitle }) => {
+        const current = window.location.hash.split("?")[0];
+        if (/login|404/i.test(current)) return true;
+        const breadcrumb = document.querySelector(".el-breadcrumb__item:last-child");
+        return current === `#${expectedRoute}` && breadcrumb?.innerText.trim() === expectedTitle;
+    }, {}, { expectedRoute: route, expectedTitle: title });
+    assertScreenshotRoute(page, route);
+    await page.waitForNetworkIdle({ idleTime: 1000, timeout: 30_000 });
+    await page.waitForFunction(({ expectedRoute, expectedTitle }) => {
+        const current = window.location.hash.split("?")[0];
+        if (/login|404/i.test(current)) return true;
+        const visible = (element) => element.getClientRects().length > 0 &&
+            getComputedStyle(element).visibility !== "hidden" &&
+            getComputedStyle(element).display !== "none";
+        const app = document.querySelector("#app");
+        const breadcrumb = document.querySelector(".el-breadcrumb__item:last-child");
+        // 等加载遮罩、字体、图片和临时提示完成后，再截取当前页面。
+        const loading = [...document.querySelectorAll(".el-loading-mask, .app-loader-page, .el-message")].some(visible);
+        return current === `#${expectedRoute}` && breadcrumb?.innerText.trim() === expectedTitle &&
+            app?.innerText.trim().length > 0 &&
+            !loading && document.fonts.status === "loaded" &&
+            [...document.images].every((img) => img.complete);
+    }, {}, { expectedRoute: route, expectedTitle: title });
+    assertScreenshotRoute(page, route);
 }
 
 // 只访问现有登录按钮使用的平台地址，不接受客户端传入任意网址。
@@ -64,7 +111,7 @@ export async function captureUserScreenshot(user, { launch = puppeteer.launch.bi
         const page = await browser.newPage();
         page.setDefaultTimeout(30_000);
         page.setDefaultNavigationTimeout(30_000);
-        await page.setViewport({ width: 1920, height: 600, deviceScaleFactor: 1 });
+        await page.setViewport({ width: 1920, height: 360, deviceScaleFactor: 1 });
         await page.setExtraHTTPHeaders({ "Accept-Language": "zh-CN,zh;q=0.9" });
 
         // 监听实际的 token 校验结果，避免失效 token 也跳到个人中心的情况。
@@ -101,21 +148,22 @@ export async function captureUserScreenshot(user, { launch = puppeteer.launch.bi
         if (new URL(page.url()).hash.split("?")[0] !== "#/user/center") {
             throw new ScreenshotError("登录已失效，请重新扫码登录后再截图。", 401);
         }
-        await page.waitForNetworkIdle({ idleTime: 1000, timeout: 30_000 });
-        await page.waitForFunction(() => {
-            const visible = (element) => element.getClientRects().length > 0 &&
-                getComputedStyle(element).visibility !== "hidden" &&
-                getComputedStyle(element).display !== "none";
-            const app = document.querySelector("#app");
-            // 等短暂提示消失，避免消息浮层遮住个人中心。
-            const loading = [...document.querySelectorAll(".el-loading-mask, .app-loader-page, .el-message")].some(visible);
-            return window.location.hash.split("?")[0] === "#/user/center" &&
-                app?.innerText.trim().length > 0 && !loading &&
-                document.fonts.status === "loaded" &&
-                [...document.images].every((img) => img.complete);
-        });
-        await page.evaluate(() => window.scrollTo(0, 0));
-        return Buffer.from(await page.screenshot({ type: "png", fullPage: false }));
+        const files = {};
+        for (const { route, title, name } of SCREENSHOT_PAGES) {
+            // 同一个页面只切换 hash 路由，沿用刚才登录的账号和会话。
+            const navigation = await page.goto(`${SITE_ORIGIN}/cdcte/#${route}`, {
+                waitUntil: "domcontentloaded",
+            });
+            if (navigation && !navigation.ok()) {
+                throw new ScreenshotError(`${name.slice(3)}页面暂时无法打开，请稍后重试。`, 502);
+            }
+            await waitForScreenshotPage(page, route, title);
+            await page.evaluate(() => window.scrollTo(0, 0));
+            files[`${screenshotUserName(user)}-${name}.png`] =
+                await page.screenshot({ type: "png", fullPage: false });
+        }
+        // 三张全部成功才下载；PNG 已压缩，ZIP 只负责打包。
+        return Buffer.from(zipSync(files, { level: 0 }));
     } catch (error) {
         if (error instanceof ScreenshotError) throw error;
         if (timedOut || error.name === "TimeoutError") {
@@ -150,9 +198,9 @@ export function createScreenshotHandler({ getUser, capture = captureUserScreensh
         try {
             const user = await getUser(username);
             if (!user) return res.status(404).json({ message: "未找到该老师。" });
-            const png = await capture(user);
+            const archive = await capture(user);
             res.attachment(screenshotFilename(user));
-            res.type("png").send(png);
+            res.type("zip").send(archive);
         } catch (error) {
             const known = error instanceof ScreenshotError;
             res.status(known ? error.status : 500).json({

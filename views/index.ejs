@@ -514,7 +514,7 @@
                             <td data-label="操作">
                                 <div class="row-actions">
                                     <a class="action-link" target="_blank" href="https://www.cdsjxjy.cn/cdcte/#/tokenLogin?token=<%= item.token %>">登录</a>
-                                    <button class="action-link screenshot-button" type="button" data-username="<%= item.username %>" data-name="<%= item.realName %>">截图</button>
+                                    <button class="action-link screenshot-button" type="button" title="下载网上学习、读书笔记、反思周记三张截图（ZIP）" data-username="<%= item.username %>" data-name="<%= item.realName %>">截图</button>
                                     <% if ((item.bookCredit ?? 0) + (item.weeklyCredit ?? 0) < 16) { %>
                                         <a class="action-link" target="_blank" href="/write?token=<%= item.token %>&username=<%= item.username %>">填写</a>
                                     <% } %>

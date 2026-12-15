@@ -6,19 +6,28 @@ import express from "express";
 import ejs from "ejs";
 import puppeteer from "puppeteer";
 import sharp from "sharp";
+import { zipSync, unzipSync } from "fflate";
 import { captureUserScreenshot, createScreenshotHandler, ScreenshotError } from "../utils/screenshot.js";
 
 const user = { username: "test-teacher", realName: "测试老师", token: "test-token&with=symbols" };
 
-async function fixtureLaunch(authCode = 200) {
+async function fixtureLaunch(authCode = 200, failRoute = "") {
     const browser = await puppeteer.launch({ headless: true });
+    browser.fixtureStats = { loginRequests: 0, pages: 0, capturedRoutes: [] };
     const newPage = browser.newPage.bind(browser);
     browser.newPage = async () => {
         const page = await newPage();
+        browser.fixtureStats.pages++;
+        const screenshot = page.screenshot.bind(page);
+        page.screenshot = async (...args) => {
+            browser.fixtureStats.capturedRoutes.push(new URL(page.url()).hash);
+            return screenshot(...args);
+        };
         await page.setRequestInterception(true);
         page.on("request", (request) => {
             const url = new URL(request.url());
             if (url.pathname === "/prod/getLogin") {
+                if (request.method() === "GET") browser.fixtureStats.loginRequests++;
                 void request.respond({
                     contentType: "application/json",
                     headers: {
@@ -34,15 +43,38 @@ async function fixtureLaunch(authCode = 200) {
                     body: `<!doctype html><style>body{margin:0}</style>
                         <div id="app"><div class="app-loader-page">加载中</div></div>
                         <script>
+                            const failRoute = ${JSON.stringify(failRoute)};
+                            const routes = {
+                                '#/onlineLearn/myLearn': ['我的学习', 'rgb(0,255,0)'],
+                                '#/onlineLearn/comment': ['读书评价', 'rgb(0,0,255)'],
+                                '#/onlineLearn/weeklyReport': ['反思周记', 'rgb(255,255,0)'],
+                            };
+                            function render() {
+                                const route = location.hash;
+                                if (failRoute && route === '#' + failRoute) {
+                                    location.hash = '/login';
+                                    return;
+                                }
+                                // 第三页延迟渲染，期间 hash 已变化但仍显示上一页且无加载遮罩。
+                                if (route !== '#/onlineLearn/weeklyReport') {
+                                    document.querySelector('#app').innerHTML = '<div class="el-loading-mask">加载中</div>';
+                                }
+                                setTimeout(() => {
+                                    if (route !== location.hash) return;
+                                    const [title, color] = routes[route] || ['个人中心', 'white'];
+                                    document.querySelector('#app').innerHTML =
+                                        '<main style="height:2200px;background:' + color + '">' +
+                                        '<nav class="el-breadcrumb"><span class="el-breadcrumb__item">' + title + '</span></nav></main>' +
+                                        '<div class="el-message" style="position:fixed;inset:0;background:red">临时提示</div>';
+                                    setTimeout(() => {
+                                        if (route === location.hash) document.querySelector('.el-message')?.remove();
+                                    }, 1200);
+                                }, route === '#/onlineLearn/weeklyReport' ? 1800 : 300);
+                            }
+                            window.addEventListener('hashchange', render);
                             const token = new URLSearchParams(location.hash.split('?')[1]).get('token');
                             fetch('https://api.cdsjxjy.cn/prod/getLogin', {headers: {token}}).then(r => r.json()).then(data => {
                                 location.hash = data.code === 200 ? '/user/center' : '/login';
-                                setTimeout(() => {
-                                    document.querySelector('#app').innerHTML =
-                                        '<main style="height:2200px;background:rgb(0,255,0)">个人中心</main>' +
-                                        '<div class="el-message" style="position:fixed;inset:0;background:red">临时提示</div>';
-                                    setTimeout(() => document.querySelector('.el-message').remove(), 1500);
-                                }, 300);
                             });
                         </script>`,
                 });
@@ -55,18 +87,40 @@ async function fixtureLaunch(authCode = 200) {
     return browser;
 }
 
-test("captures the loaded top viewport at 1920 x 600 and closes Chromium", async () => {
+test("logs in once and downloads three distinct loaded 1920 x 360 screenshots in a ZIP", async () => {
     let browser;
-    const png = await captureUserScreenshot(user, {
+    const archive = await captureUserScreenshot(user, {
         launch: async () => (browser = await fixtureLaunch()),
     });
     assert.equal(browser.connected, false);
-    assert.equal(png.subarray(1, 4).toString(), "PNG");
-    const metadata = await sharp(png).metadata();
-    assert.equal(metadata.width, 1920);
-    assert.equal(metadata.height, 600);
-    const pixel = await sharp(png).extract({ left: 20, top: 500, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
-    assert.deepEqual([...pixel], [0, 255, 0]);
+    assert.equal(browser.fixtureStats.loginRequests, 1);
+    assert.equal(browser.fixtureStats.pages, 1);
+    assert.deepEqual(browser.fixtureStats.capturedRoutes, [
+        "#/onlineLearn/myLearn", "#/onlineLearn/comment", "#/onlineLearn/weeklyReport",
+    ]);
+    const files = unzipSync(archive);
+    assert.deepEqual(Object.keys(files), [
+        "测试老师-01-网上学习.png", "测试老师-02-读书笔记.png", "测试老师-03-反思周记.png",
+    ]);
+    const expectedColors = [[0, 255, 0], [0, 0, 255], [255, 255, 0]];
+    for (const [index, bytes] of Object.values(files).entries()) {
+        const png = Buffer.from(bytes);
+        assert.equal(png.subarray(1, 4).toString(), "PNG");
+        const metadata = await sharp(png).metadata();
+        assert.equal(metadata.width, 1920);
+        assert.equal(metadata.height, 360);
+        const pixel = await sharp(png).extract({ left: 20, top: 300, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+        assert.deepEqual([...pixel], expectedColors[index]);
+    }
+});
+
+test("does not return a partial ZIP if login expires on the second page", async () => {
+    let browser;
+    await assert.rejects(captureUserScreenshot(user, {
+        launch: async () => (browser = await fixtureLaunch(200, "/onlineLearn/comment")),
+    }), (error) => error.status === 401);
+    assert.equal(browser.connected, false);
+    assert.deepEqual(browser.fixtureStats.capturedRoutes, ["#/onlineLearn/myLearn"]);
 });
 
 test("rejects expired login instead of downloading a login page and releases the browser", async () => {
@@ -97,13 +151,14 @@ test("limits concurrent captures and releases slots when launch fails", async ()
         (error) => error.status === 503);
 });
 
-test("download route validates input, uses stored credentials and returns a PNG attachment", async (t) => {
+test("download route validates input, uses stored credentials and returns a ZIP attachment", async (t) => {
     const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: "white" } }).png().toBuffer();
+    const archive = Buffer.from(zipSync({ "01.png": png, "02.png": png, "03.png": png }));
     const app = express();
     let captured;
     app.get("/screenshot", createScreenshotHandler({
         getUser: async (username) => username === user.username ? user : null,
-        capture: async (record) => { captured = record; return png; },
+        capture: async (record) => { captured = record; return archive; },
     }));
     const server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -115,10 +170,11 @@ test("download route validates input, uses stored credentials and returns a PNG 
     const response = await fetch(`${base}?username=${user.username}&token=untrusted`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.match(response.headers.get("content-type"), /^image\/png/);
+    assert.match(response.headers.get("content-type"), /^application\/zip/);
     assert.match(response.headers.get("content-disposition"), /^attachment;/);
     assert.ok(decodeURIComponent(response.headers.get("content-disposition")).includes(user.realName));
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+    assert.match(response.headers.get("content-disposition"), /\.zip/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), archive);
     assert.equal(captured.token, user.token);
 });
 
@@ -143,13 +199,14 @@ test("route returns useful errors without leaking internal URLs or tokens", asyn
     assert.ok(!(await failure.text()).includes(user.token));
 });
 
-test("admin button downloads PNG, prevents duplicate clicks and recovers from errors", async (t) => {
+test("admin button downloads one ZIP, prevents duplicate clicks and recovers from errors", async (t) => {
     const browser = await puppeteer.launch({ headless: true });
     t.after(() => browser.close());
     const page = await browser.newPage();
     const template = await readFile(new URL("../views/index.ejs", import.meta.url), "utf8");
     const script = await readFile(new URL("../public/screenshot.js", import.meta.url), "utf8");
     const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: "white" } }).png().toBuffer();
+    const archive = Buffer.from(zipSync({ "01.png": png, "02.png": png, "03.png": png }));
     const html = ejs.render(template, { total: 1, data: [user] });
     let fail = false;
     let requests = 0;
@@ -161,8 +218,8 @@ test("admin button downloads PNG, prevents duplicate clicks and recovers from er
             await new Promise((resolve) => setTimeout(resolve, 150));
             await request.respond(fail
                 ? { status: 401, contentType: "application/json", body: JSON.stringify({ message: "登录已失效" }) }
-                : { contentType: "image/png", body: png,
-                    headers: { "Content-Disposition": "attachment; filename*=UTF-8''test.png" } });
+                : { contentType: "application/zip", body: archive,
+                    headers: { "Content-Disposition": "attachment; filename*=UTF-8''test.zip" } });
         } else if (url.pathname === "/public/screenshot.js") {
             await request.respond({ contentType: "application/javascript", body: script });
         } else {
@@ -179,7 +236,8 @@ test("admin button downloads PNG, prevents duplicate clicks and recovers from er
     });
     await page.waitForFunction(() => document.querySelector("#screenshotStatus").textContent.includes("已开始下载"));
     assert.equal(requests, 1);
-    assert.deepEqual(await page.evaluate(() => window.downloads.map((item) => item.name)), ["test.png"]);
+    assert.deepEqual(await page.evaluate(() => window.downloads.map((item) => item.name)), ["test.zip"]);
+    assert.match(await page.$eval("#screenshotStatus", (el) => el.textContent), /3张截图/);
     assert.equal(await page.$eval(".screenshot-button", (button) => button.disabled), false);
     fail = true;
     await page.click(".screenshot-button");
